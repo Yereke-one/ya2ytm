@@ -31,7 +31,7 @@
 Нажмите зелёную кнопку **Code → Download ZIP** вверху этой страницы и распакуйте архив.
 Или через git:
 ```bash
-git clone https://github.com/<ваш-логин>/ya2ytm.git
+git clone https://github.com/Yereke-one/ya2ytm.git
 ```
 
 ### 3. Запустить
