@@ -1,0 +1,10 @@
+# личные данные: токены, cookie, медиатека — НИКОГДА не коммитить
+data/
+browser.json
+*.json.tmp
+
+# окружение
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

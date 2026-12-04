@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Яндекс Музыка → YouTube Music</title>
+<style>
+  :root {
+    --bg: #f5f5f3; --card: #fff; --ink: #18181b; --muted: #6b6b72; --line: #e6e6e2;
+    --ya: #ffcc00; --yt: #ff0033; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --acc: #2563eb;
+    --r: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--ink); padding-bottom: 120px; }
+  header { padding: 36px 20px 8px; max-width: 920px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .logo { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 26px; height: 26px; border-radius: 50%; display: inline-block; }
+  .dot.ya { background: var(--ya); } .dot.yt { background: var(--yt); }
+  .arrow { color: var(--muted); font-weight: 400; }
+  header p { color: var(--muted); margin: 6px 0 0; }
+  main { max-width: 920px; margin: 0 auto; padding: 12px 20px; display: flex; flex-direction: column; gap: 16px; }
+
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 22px 24px; transition: opacity .2s; }
+  .step.locked { opacity: .45; pointer-events: none; }
+  .step-h { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .num { width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center;
+         font-weight: 600; font-size: 14px; flex: none; }
+  .step.done .num { background: var(--ok); }
+  .step.done .num::after { content: "✓"; } .step.done .num span { display: none; }
+  .step-h h2 { margin: 0; font-size: 18px; flex: 1; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+  .svc { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .svc-h { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .svc-h .dot { width: 18px; height: 18px; }
+  .connected { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #f0fdf4;
+               border: 1px solid #bbf7d0; color: #166534; border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+
+  details { font-size: 14px; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--acc); }
+  details ol { padding-left: 18px; margin: 8px 0; } details li { margin: 4px 0; }
+  code { background: #f1f1ee; padding: 1px 5px; border-radius: 5px; font-size: 13px; word-break: break-all; }
+
+  input[type=text], input[type=search], textarea { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
+         border-radius: 10px; background: #fafaf9; outline: none; }
+  input:focus, textarea:focus { border-color: var(--acc); background: #fff; }
+  textarea { min-height: 90px; font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer;
+           background: var(--ink); color: #fff; transition: transform .05s, opacity .15s; }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button.small { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+  button.link { background: none; color: var(--acc); padding: 0; font-weight: 500; }
+  button.big { padding: 14px 26px; font-size: 16px; background: linear-gradient(90deg, #ff8a00, var(--yt)); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .err { color: var(--bad); font-size: 14px; }
+
+  .sources { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; max-height: 360px; overflow-y: auto; }
+  .src { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .src:last-child { border-bottom: 0; } .src:hover { background: #fafaf9; }
+  .src input { width: 18px; height: 18px; accent-color: var(--ink); }
+  .src .t { flex: 1; } .src .c { color: var(--muted); font-size: 13px; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 20px; background: #f1f1ee; color: var(--muted); margin-left: 6px; }
+
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 14px; cursor: pointer; background: #fff; display: inline-flex; gap: 6px; align-items: center; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .chip.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .bar { height: 8px; background: #eeeeea; border-radius: 99px; overflow: hidden; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, #ff8a00, var(--yt)); width: 0; transition: width .4s; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding: 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td .sub { color: var(--muted); font-size: 12px; }
+  .tbl-wrap { max-height: 520px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .st { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 20px; white-space: nowrap; }
+  .st-ok, .st-manual { background: #dcfce7; color: #166534; } .st-check { background: #fef3c7; color: #92400e; }
+  .st-notfound { background: #fee2e2; color: #991b1b; } .st-excluded, .st-pending { background: #f1f1ee; color: var(--muted); }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .urlbox { display: flex; gap: 6px; margin-top: 6px; } .urlbox input { padding: 5px 8px; font-size: 13px; }
+  a { color: var(--acc); text-decoration: none; } a:hover { text-decoration: underline; }
+
+  .opts { display: grid; gap: 10px; margin-bottom: 16px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; }
+  .opt input[type=checkbox] { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--ink); }
+  .opt small { display: block; color: var(--muted); }
+  .result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .result li { margin: 4px 0; }
+
+  #jobbar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--ink); color: #fff; padding: 12px 20px;
+            transform: translateY(110%); transition: transform .25s; z-index: 10; }
+  #jobbar.show { transform: none; }
+  #jobbar .in { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  #jobbar .bar { background: #3f3f46; }
+  #jobbar .cur { font-size: 13px; color: #d4d4d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #jobbar button { background: #fff; color: var(--ink); }
+  #log { max-height: 180px; overflow-y: auto; font: 12px/1.6 ui-monospace, monospace; background: #27272a; border-radius: 8px; padding: 8px 10px; display: none; }
+  #log.open { display: block; }
+  #log .warn { color: #fbbf24; } #log .error { color: #f87171; } #log .ok { color: #4ade80; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px;
+           border-radius: 10px; font-size: 14px; z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .empty { padding: 30px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo"><span class="dot ya"></span>Яндекс Музыка</span><span class="arrow">→</span><span class="logo"><span class="dot yt"></span>YouTube Music</span></h1>
+  <p>Бесплатно и без лимитов. Всё работает на вашем компьютере, данные никуда не уходят.</p>
+</header>
+
+<main>
+  <!-- 1. Подключения -->
+  <section class="step" id="s1">
+    <div class="step-h"><div class="num"><span>1</span></div><h2>Подключите аккаунты</h2></div>
+    <div class="grid2">
+      <div class="svc" id="ya-box">
+        <div class="svc-h"><span class="dot ya"></span>Яндекс Музыка</div>
+        <div id="ya-on" class="connected" hidden><span>✓ <b id="ya-name"></b></span><button class="link" onclick="disconnect('yandex')">Отключить</button></div>
+        <div id="ya-off">
+          <details>
+            <summary>Как получить токен</summary>
+            <ol>
+              <li>Нажмите F12 → вкладка <b>Network</b>, включите <b>Preserve log</b>.</li>
+              <li>Откройте <a href="https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d" target="_blank">эту ссылку</a> и войдите в Яндекс.</li>
+              <li>В списке запросов найдите адрес с <code>#access_token=…</code> и скопируйте его целиком — приложение само вытащит токен.</li>
+            </ol>
+          </details>
+          <div class="row" style="margin-top:8px">
+            <input type="text" id="ya-token" placeholder="Токен или ссылка с access_token=…">
+            <button onclick="connectYandex()" id="ya-btn">Подключить</button>
+          </div>
+          <div class="err" id="ya-err"></div>
+        </div>
+      </div>
+
+      <div class="svc" id="yt-box">
+        <div class="svc-h"><span class="dot yt"></span>YouTube Music</div>
+        <div id="yt-on" class="connected" hidden><span>✓ <b id="yt-name"></b></span><button class="link" onclick="disconnect('youtube')">Отключить</button></div>
+        <div id="yt-off">
+          <details>
+            <summary>Как подключить</summary>
+            <ol>
+              <li>Откройте <a href="https://music.youtube.com" target="_blank">music.youtube.com</a> под своим аккаунтом.</li>
+              <li>F12 → <b>Network</b>, в фильтре введите <code>browse</code>, кликните любой раздел сайта.</li>
+              <li>Правой кнопкой по строке <code>browse?prettyPrint=false</code> → <b>Copy</b> → <b>Copy as cURL</b>.</li>
+              <li>Вставьте ниже (можно и просто блок Request Headers).</li>
+            </ol>
+          </details>
+          <textarea id="yt-headers" placeholder="accept: */*&#10;cookie: …&#10;authorization: SAPISIDHASH …&#10;…"></textarea>
+          <div class="row"><button onclick="connectYoutube()" id="yt-btn">Подключить</button><span class="err" id="yt-err"></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Медиатека -->
+  <section class="step locked" id="s2">
+    <div class="step-h"><div class="num"><span>2</span></div><h2>Выберите, что перенести</h2>
+      <button class="ghost small" id="reload-btn" onclick="startExport()" hidden>Обновить из Яндекса</button></div>
+    <div id="lib-empty">
+      <p class="hint">Загрузим список ваших плейлистов, лайков и альбомов из Яндекс Музыки.</p>
+      <button onclick="startExport()">Загрузить медиатеку</button>
+    </div>
+    <div id="lib-full" hidden>
+      <div class="row" style="margin-bottom:10px">
+        <span class="hint" style="margin:0" id="lib-summary"></span><span class="spacer"></span>
+        <button class="link" onclick="selectAll(true)">Выбрать всё</button>
+        <button class="link" onclick="selectAll(false)">Снять всё</button>
+      </div>
+      <div class="sources" id="sources"></div>
+    </div>
+  </section>
+
+  <!-- 3. Поиск -->
+  <section class="step locked" id="s3">
+    <div class="step-h"><div class="num"><span>3</span></div><h2>Найдите треки в YouTube Music</h2></div>
+    <p class="hint">Для каждого трека ищем совпадение по исполнителю, названию и длительности. Можно прервать — продолжит с того же места.</p>
+    <div class="row">
+      <button onclick="startMatch()" id="match-btn">Начать поиск</button>
+      <span class="hint" style="margin:0" id="match-info"></span>
+    </div>
+  </section>
+
+  <!-- 4. Проверка -->
+  <section class="step locked" id="s4">
+    <div class="step-h"><div class="num"><span>4</span></div><h2>Проверьте спорные треки</h2>
+      <a href="/api/report.csv" class="small">Скачать отчёт CSV</a></div>
+    <p class="hint">«Проверить» — скорее всего верно, но стоит глянуть. Для ненайденных можно вставить ссылку на трек из YouTube Music.</p>
+    <div class="chips" id="chips"></div>
+    <input type="search" id="q" placeholder="Поиск по исполнителю или треку" oninput="debouncedTracks()">
+    <div class="tbl-wrap" style="margin-top:10px"><table>
+      <thead><tr><th>В Яндексе</th><th>Нашли в YouTube Music</th><th></th></tr></thead>
+      <tbody id="tracks"></tbody></table></div>
+  </section>
+
+  <!-- 5. Перенос -->
+  <section class="step locked" id="s5">
+    <div class="step-h"><div class="num"><span>5</span></div><h2>Перенесите</h2></div>
+    <div class="opts">
+      <label class="opt"><input type="checkbox" id="o-albums" onchange="saveOpts()"><span>Сохранить альбомы из избранного<small>Найдём и добавим в медиатеку YouTube Music</small></span></label>
+      <label class="opt"><input type="checkbox" id="o-like" onchange="saveOpts()"><span>Поставить лайки трекам из «Мне нравится»<small>Помимо плейлиста. Медленно — около секунды на трек</small></span></label>
+      <label class="opt"><input type="checkbox" id="o-strict" onchange="saveOpts()"><span>Только уверенные совпадения<small>Не переносить треки со статусом «Проверить», которые вы не подтвердили</small></span></label>
+      <label class="opt"><span style="width:18px"></span><span style="flex:1">Префикс к названиям плейлистов<input type="text" id="o-prefix" placeholder="например: Я · " onchange="saveOpts()" style="margin-top:6px;max-width:260px"></span></label>
+    </div>
+    <button class="big" onclick="startImport()" id="import-btn">Перенести в YouTube Music</button>
+    <div class="result" id="result" hidden></div>
+  </section>
+</main>
+
+<div id="jobbar"><div class="in">
+  <div class="row"><b id="job-title"></b><span class="spacer"></span>
+    <span id="job-count" style="font-variant-numeric:tabular-nums"></span>
+    <button class="small" onclick="toggleLog()">Журнал</button>
+    <button class="small" id="stop-btn" onclick="stopJob()">Остановить</button>
+    <button class="small" id="close-btn" onclick="hideBar()" hidden>Скрыть</button></div>
+  <div class="bar"><div id="job-bar"></div></div>
+  <div class="cur" id="job-cur"></div>
+  <div id="log"></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const JOB_NAMES = {export: "Загрузка медиатеки", match: "Поиск треков", import: "Перенос в YouTube Music"};
+const ST_LABEL = {ok: "Найден", check: "Проверить", notfound: "Не найден", manual: "Подтверждён", excluded: "Исключён", pending: "Не искали"};
+let S = null, filter = "check", wasRunning = false, barHidden = false, logOpen = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2500); }
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ---------- подключения ----------
+async function connectYandex() {
+  $("ya-err").textContent = ""; $("ya-btn").disabled = true;
+  try { await api("/api/yandex", {token: $("ya-token").value}); $("ya-token").value = ""; await refresh(); }
+  catch (e) { $("ya-err").textContent = e.message; }
+  $("ya-btn").disabled = false;
+}
+async function connectYoutube() {
+  $("yt-err").textContent = ""; $("yt-btn").disabled = true;
+  try { await api("/api/youtube", {headers: $("yt-headers").value}); $("yt-headers").value = ""; await refresh(); }
+  catch (e) { $("yt-err").textContent = e.message; }
+  $("yt-btn").disabled = false;
+}
+async function disconnect(s) { await api("/api/disconnect/" + s, {}); refresh(); }
+
+// ---------- задачи ----------
+async function run(path) {
+  try { await api(path, {}); barHidden = false; refresh(); } catch (e) { toast(e.message); }
+}
+const startExport = () => run("/api/export");
+const startMatch = () => run("/api/match");
+function startImport() {
+  const st = S.stats || {};
+  const n = st.ok + st.manual + (S.options.strict ? 0 : st.check);
+  if (!confirm(`Создать приватные плейлисты в YouTube Music (${n} треков)?`)) return;
+  run("/api/import");
+}
+async function stopJob() { await api("/api/stop", {}); toast("Останавливаю…"); }
+function toggleLog() { logOpen = !logOpen; $("log").classList.toggle("open", logOpen); }
+function hideBar() { barHidden = true; $("jobbar").classList.remove("show"); }
+
+// ---------- выбор источников и опции ----------
+async function toggleSource(key, on) {
+  const sel = new Set(S.selected); on ? sel.add(key) : sel.delete(key);
+  S.selected = [...sel]; await api("/api/settings", {selected: S.selected}); refresh(); loadTracks();
+}
+async function selectAll(on) {
+  S.selected = on ? S.library.sources.map(s => s.key) : [];
+  await api("/api/settings", {selected: S.selected}); refresh(); loadTracks();
+}
+async function saveOpts() {
+  const o = {albums: $("o-albums").checked, like_songs: $("o-like").checked, strict: $("o-strict").checked, prefix: $("o-prefix").value};
+  await api("/api/settings", {options: o}); S.options = o;
+}
+
+// ---------- таблица треков ----------
+let tq;
+function debouncedTracks() { clearTimeout(tq); tq = setTimeout(loadTracks, 250); }
+async function loadTracks() {
+  if (!S || !S.library) return;
+  const rows = await api(`/api/tracks?status=${filter}&q=${encodeURIComponent($("q").value)}`);
+  $("tracks").innerHTML = rows.length ? rows.map(rowHtml).join("") :
+    `<tr><td colspan="3" class="empty">${filter === "check" || filter === "notfound" ? "Здесь пусто — отлично 👌" : "Нет треков"}</td></tr>`;
+}
+function rowHtml(r) {
+  const yt = r.videoId
+    ? `<a href="https://music.youtube.com/watch?v=${esc(r.videoId)}" target="_blank">${esc(r.yt_title)}</a><div class="sub">${esc(r.yt_artists)}${r.score != null && r.status !== "manual" ? ` · совпадение ${Math.round(r.score*100)}%` : ""}</div>`
+    : `<span class="sub">—</span>`;
+  let acts = "";
+  if (r.status === "check") acts += `<button class="small" onclick="act('${r.id}','approve')">Верно</button>`;
+  if (r.status === "excluded") acts += `<button class="small ghost" onclick="act('${r.id}','include')">Вернуть</button>`;
+  else if (r.status !== "pending") acts += `<button class="small ghost" onclick="act('${r.id}','exclude')">Не переносить</button>`;
+  const url = (r.status === "check" || r.status === "notfound" || r.status === "manual") && r.status !== "pending"
+    ? `<div class="urlbox"><input type="text" placeholder="Своя ссылка на трек" id="u-${r.id}"><button class="small ghost" onclick="setUrl('${r.id}')">OK</button></div>` : "";
+  return `<tr><td><b>${esc(r.title)}</b>${r.version ? ` <span class="sub">(${esc(r.version)})</span>` : ""}<div class="sub">${esc(r.artists)} · ${esc(r.source)}</div></td>
+    <td><span class="st st-${r.status}">${ST_LABEL[r.status]}</span><div style="margin-top:4px">${yt}</div>${url}</td>
+    <td><div class="acts">${acts}</div></td></tr>`;
+}
+async function act(id, action) { try { await api(`/api/track/${id}`, {action}); await refresh(); loadTracks(); } catch (e) { toast(e.message); } }
+async function setUrl(id) {
+  try { await api(`/api/track/${id}`, {action: "set_url", url: $("u-" + id).value}); toast("Сохранено"); await refresh(); loadTracks(); }
+  catch (e) { toast(e.message); }
+}
+
+// ---------- отрисовка ----------
+function render() {
+  const connected = S.yandex && S.youtube;
+  $("ya-on").hidden = !S.yandex; $("ya-off").hidden = !!S.yandex; $("ya-name").textContent = S.yandex || "";
+  $("yt-on").hidden = !S.youtube; $("yt-off").hidden = !!S.youtube; $("yt-name").textContent = S.youtube || "";
+  $("s1").classList.toggle("done", !!connected);
+
+  const busy = S.job.running;
+  $("s2").classList.toggle("locked", !S.yandex);
+  const L = S.library;
+  $("lib-empty").hidden = !!L; $("lib-full").hidden = !L; $("reload-btn").hidden = !L;
+  $("s2").classList.toggle("done", !!L && S.selected.length > 0);
+  if (L) {
+    const total = L.sources.reduce((a, s) => a + s.count, 0);
+    $("lib-summary").textContent = `${L.sources.length} плейлистов · ${total} треков · ${L.albums} альбомов`;
+    const sel = new Set(S.selected);
+    const kinds = {likes: "", playlist: "", liked_playlist: '<span class="tag">в избранном</span>'};
+    $("sources").innerHTML = L.sources.map(s => `<label class="src"><input type="checkbox" ${sel.has(s.key) ? "checked" : ""}
+       onchange="toggleSource('${s.key}', this.checked)"><span class="t">${s.kind === "likes" ? "❤️ " : ""}${esc(s.title)}${kinds[s.kind]}</span>
+       <span class="c">${s.count}</span></label>`).join("");
+  }
+
+  const st = S.stats;
+  const ready3 = connected && L && S.selected.length;
+  $("s3").classList.toggle("locked", !ready3);
+  const searched = st && st.total > 0 && st.pending === 0;
+  $("s3").classList.toggle("done", !!searched);
+  $("match-btn").textContent = !st || st.pending === st.total ? "Начать поиск" : st.pending ? "Продолжить поиск" : "Поиск завершён";
+  $("match-btn").disabled = busy || (st && st.pending === 0);
+  $("match-info").textContent = st ? (st.pending ? `Осталось найти: ${st.pending} из ${st.total}` : `Все ${st.total} треков обработаны`) : "";
+
+  $("s4").classList.toggle("locked", !(st && st.total - st.pending > 0));
+  if (st) {
+    const chips = [["check", "Проверить", "#d97706"], ["notfound", "Не найдены", "#dc2626"], ["ok", "Найдены", "#16a34a"],
+                   ["manual", "Подтверждены", "#16a34a"], ["excluded", "Исключены", "#a1a1aa"], ["all", "Все", null]];
+    $("chips").innerHTML = chips.map(([k, l, c]) => `<span class="chip ${filter === k ? "active" : ""}" onclick="setFilter('${k}')">
+      ${c ? `<i style="background:${c}"></i>` : ""}${l} <b>${k === "all" ? st.total : st[k]}</b></span>`).join("");
+  }
+
+  $("s5").classList.toggle("locked", !searched);
+  $("import-btn").disabled = busy;
+  const o = S.options;
+  if (document.activeElement !== $("o-prefix")) $("o-prefix").value = o.prefix || "";
+  $("o-albums").checked = !!o.albums; $("o-like").checked = !!o.like_songs; $("o-strict").checked = !!o.strict;
+  const I = S.imported;
+  $("result").hidden = !I || !I.playlists.length;
+  $("s5").classList.toggle("done", !!(I && I.playlists.length && !busy));
+  if (I) {
+    $("result").innerHTML = `<b>В YouTube Music создано:</b><ul>${I.playlists.map(p =>
+      `<li><a href="https://music.youtube.com/playlist?list=${esc(p.id)}" target="_blank">${esc(p.title)}</a> — ${p.added} треков</li>`).join("")}</ul>` +
+      (I.liked ? `<div>Лайков поставлено: ${I.liked}</div>` : "") +
+      (I.albums ? `<div>Альбомов сохранено: ${I.albums}</div>` : "") +
+      (I.albums_missing.length ? `<details style="margin-top:6px"><summary>Не нашли альбомы (${I.albums_missing.length}) — добавьте вручную</summary><ul>${I.albums_missing.map(a => `<li>${esc(a)}</li>`).join("")}</ul></details>` : "");
+  }
+
+  // панель задачи
+  const J = S.job;
+  if (J.name && !barHidden) $("jobbar").classList.add("show");
+  $("job-title").textContent = (JOB_NAMES[J.name] || "") + (J.running ? "…" : J.error ? " — ошибка" : " — завершено");
+  $("job-count").textContent = J.total ? `${J.done} / ${J.total}` : "";
+  $("job-bar").style.width = J.total ? (100 * J.done / J.total) + "%" : (J.running ? "15%" : "100%");
+  $("job-cur").textContent = J.running ? J.current : (J.error || "");
+  $("stop-btn").hidden = !J.running; $("close-btn").hidden = J.running;
+  const lg = $("log"), atBottom = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 10;
+  lg.innerHTML = J.log.map(l => `<div class="${l.level}">${l.t}  ${esc(l.msg)}</div>`).join("");
+  if (atBottom) lg.scrollTop = lg.scrollHeight;
+  if (J.error && !logOpen) toggleLog();
+}
+function setFilter(f) { filter = f; render(); loadTracks(); }
+
+async function refresh() {
+  try { S = await api("/api/state"); } catch (e) { return; }
+  render();
+  if (wasRunning && !S.job.running) {
+    loadTracks();
+    if (S.job.name === "match" && S.stats && !S.stats.check && !S.stats.notfound) setFilter("ok");
+  }
+  if (S.job.running && S.job.name === "match" && S.job.done % 15 === 0) loadTracks();
+  wasRunning = S.job.running;
+}
+(async function loop() { await refresh(); setTimeout(loop, S && S.job.running ? 900 : 3000); })();
+refresh().then(loadTracks);
+</script>
+</body>
+</html>
