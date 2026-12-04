@@ -1,4 +1,6 @@
-# ya2ytm — перенос медиатеки из Яндекс Музыки в YouTube Music
+# Transfer your music library from Yandex Music to YouTube Music
+
+**ya2ytm** — перенос медиатеки из Яндекс Музыки в YouTube Music
 
 Бесплатное приложение с веб-интерфейсом: переносит «Мне нравится», плейлисты и альбомы из Яндекс Музыки в YouTube Music. Без лимитов на количество треков.
 
