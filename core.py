@@ -5,11 +5,29 @@
 import json
 import os
 import re
+import sys
 import time
 from difflib import SequenceMatcher
 from urllib.parse import urlparse, parse_qs
 
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+def _data_dir():
+    """Где хранить токены и прогресс.
+
+    Из исходников — папка data/ рядом с кодом (как раньше). В собранном приложении
+    (.app / .exe) — папка пользователя, чтобы данные не терялись при обновлении.
+    """
+    if os.environ.get("YA2YTM_DATA"):
+        return os.environ["YA2YTM_DATA"]
+    if getattr(sys, "frozen", False):
+        if sys.platform == "darwin":
+            return os.path.expanduser("~/Library/Application Support/ya2ytm")
+        if os.name == "nt":
+            return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "ya2ytm")
+        return os.path.expanduser("~/.local/share/ya2ytm")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+DATA = _data_dir()
 os.makedirs(DATA, exist_ok=True)
 P = lambda name: os.path.join(DATA, name)  # noqa: E731
 

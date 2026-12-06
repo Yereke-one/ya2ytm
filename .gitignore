@@ -8,3 +8,7 @@ browser.json
 __pycache__/
 *.pyc
 .DS_Store
+installer/
+build/
+dist/
+*.spec

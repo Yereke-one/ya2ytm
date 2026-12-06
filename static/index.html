@@ -124,7 +124,8 @@
 <body>
 <header>
   <h1><span class="logo"><span class="dot ya" id="h-src-dot"></span><span id="h-src">Яндекс Музыка</span></span><span class="arrow">→</span><span class="logo"><span class="dot yt" id="h-tgt-dot"></span><span id="h-tgt">YouTube Music</span></span></h1>
-  <p>Бесплатно и без лимитов. Всё работает на вашем компьютере, данные никуда не уходят.</p>
+  <p>Бесплатно и без лимитов. Всё работает на вашем компьютере, данные никуда не уходят.
+    <button class="link" id="quit-btn" onclick="quitApp()" hidden style="margin-left:8px">Выйти из приложения</button></p>
 </header>
 
 <main>
@@ -352,6 +353,11 @@ async function removeVk(key) { if (!confirm("Убрать этот список?
 async function pick(what, v) {
   try { await api("/api/settings", {[what]: v}); await refresh(); loadTracks(); } catch (e) { toast(e.message); }
 }
+async function quitApp() {
+  if (S && S.job.running && !confirm("Идёт задача. Всё равно выйти? Прогресс сохранится.")) return;
+  try { await api("/api/quit", {}); } catch (e) {}
+  document.body.innerHTML = '<p style="text-align:center;margin-top:80px;font-size:18px">Приложение закрыто. Вкладку можно закрыть.</p>';
+}
 async function disconnect(s) { await api("/api/disconnect/" + s, {}); refresh(); }
 
 // ---------- задачи ----------
@@ -416,6 +422,7 @@ async function setUrl(id) {
 // ---------- отрисовка ----------
 function render() {
   const src = S.source, tgt = S.target, isVk = src === "vk";
+  $("quit-btn").hidden = !S.app_mode;
   const srcOn = !!S[src], tgtOn = !!S[tgt];
   const connected = (srcOn || isVk) && tgtOn;
   document.querySelectorAll("#pick-src button").forEach(b => b.classList.toggle("on", b.dataset.v === src));

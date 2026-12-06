@@ -1,0 +1,108 @@
+name: Сборка приложений
+
+# Собирает .dmg для macOS (Apple Silicon и Intel) и установщик .exe для Windows.
+# На каждый push — артефакты в Actions; на тег vX.Y.Z — ещё и GitHub Release.
+on:
+  push:
+    branches: [main, installers]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-intel
+            arch: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Зависимости
+        run: pip install -r requirements.txt pyinstaller
+      - name: Сборка .app
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name ya2ytm \
+            --osx-bundle-identifier io.github.yereke-one.ya2ytm \
+            --add-data "static:static" --collect-data ytmusicapi app.py
+          # без иконки в Dock: приложение живёт во вкладке браузера, выход — кнопкой на странице
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" dist/ya2ytm.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/ya2ytm.app
+      - name: Проверка запуска
+        run: |
+          export YA2YTM_DATA="$RUNNER_TEMP/data" BROWSER=true
+          dist/ya2ytm.app/Contents/MacOS/ya2ytm &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/state > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8765/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['app_mode'] is True; print('state OK')"
+          curl -sf http://127.0.0.1:8765/ | grep -q "Подключите аккаунты"
+          curl -sf -X POST http://127.0.0.1:8765/api/quit
+      - name: Упаковка .dmg
+        run: |
+          mkdir dmg && cp -R dist/ya2ytm.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname ya2ytm -srcfolder dmg -ov -format UDZO ya2ytm-macos-${{ matrix.arch }}.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ya2ytm-macos-${{ matrix.arch }}
+          path: ya2ytm-macos-${{ matrix.arch }}.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Зависимости
+        run: pip install -r requirements.txt pyinstaller
+      - name: Сборка .exe
+        run: pyinstaller --noconfirm --clean --windowed --name ya2ytm --add-data "static;static" --collect-data ytmusicapi app.py
+      - name: Проверка запуска
+        shell: pwsh
+        run: |
+          $env:YA2YTM_DATA = "$env:RUNNER_TEMP\data"
+          Start-Process dist\ya2ytm\ya2ytm.exe
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try { $s = Invoke-RestMethod http://127.0.0.1:8765/api/state; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $ok -or -not $s.app_mode) { Get-Content "$env:YA2YTM_DATA\app.log" -ErrorAction SilentlyContinue; exit 1 }
+          Invoke-RestMethod -Method Post http://127.0.0.1:8765/api/quit
+          Start-Sleep 2
+      - name: Установщик (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.0.0" }
+          & $iscc "/DMyAppVersion=$ver" packaging\windows\ya2ytm.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ya2ytm-windows
+          path: installer/ya2ytm-windows-setup.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
