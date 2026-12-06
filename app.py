@@ -3,6 +3,8 @@
 import csv
 import io
 import os
+import socket
+import sys
 import threading
 import time
 import traceback
@@ -13,7 +15,9 @@ from flask import Flask, jsonify, request, send_from_directory, Response, redire
 import core
 import spotify
 
-app = Flask(__name__, static_folder="static")
+FROZEN = getattr(sys, "frozen", False)  # собрано PyInstaller'ом (.app / .exe)
+BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+app = Flask(__name__, static_folder=os.path.join(BASE, "static"))
 PORT = int(os.environ.get("PORT", 8765))
 SPOTIFY_REDIRECT = f"http://127.0.0.1:{PORT}/api/spotify/callback"
 spotify_pending = {}  # PKCE на время входа в Spotify
@@ -148,7 +152,7 @@ def match_stats(library, selected, matches):
 
 @app.get("/")
 def index():
-    return send_from_directory("static", "index.html")
+    return send_from_directory(app.static_folder, "index.html")
 
 
 @app.get("/api/state")
@@ -168,6 +172,7 @@ def state():
         "spotify_client_id": c.get("spotify_client_id", ""),
         "spotify_redirect": SPOTIFY_REDIRECT,
         "job": job.view(),
+        "app_mode": FROZEN,
         "selected": selected(c),
         "options": c.get("options", {"prefix": "", "strict": False, "like_songs": False, "albums": True}),
         "library": None,
@@ -374,6 +379,14 @@ def start_import():
     return jsonify(ok=True)
 
 
+@app.post("/api/quit")
+def quit_app():
+    """Завершить приложение (в .app/.exe нет окна терминала, где нажать Ctrl+C)."""
+    job._stop = True
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return jsonify(ok=True)
+
+
 @app.post("/api/stop")
 def stop():
     job._stop = True
@@ -475,8 +488,25 @@ def reset():
     return jsonify(ok=True)
 
 
-if __name__ == "__main__":
+def port_busy(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main():
     url = f"http://127.0.0.1:{PORT}"
+    if FROZEN:
+        # у оконного приложения нет консоли — пишем журнал в файл рядом с данными
+        log = open(os.path.join(core.DATA, "app.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
+    if port_busy(PORT):
+        # приложение уже запущено (повторный двойной клик) — просто открываем вкладку
+        webbrowser.open(url)
+        return
     print(f"\n  Откройте в браузере: {url}\n  Остановить: Ctrl+C\n")
     threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()
