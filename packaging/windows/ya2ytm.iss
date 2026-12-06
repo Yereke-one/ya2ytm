@@ -20,6 +20,7 @@ OutputBaseFilename=ya2ytm-windows-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\ya2ytm.exe
 CloseApplications=force
 
