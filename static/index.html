@@ -3,21 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Яндекс Музыка → YouTube Music</title>
+<title>Перенос музыки: Яндекс / VK → YouTube Music / Spotify</title>
 <style>
   :root {
     --bg: #f5f5f3; --card: #fff; --ink: #18181b; --muted: #6b6b72; --line: #e6e6e2;
-    --ya: #ffcc00; --yt: #ff0033; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --acc: #2563eb;
+    --ya: #ffcc00; --yt: #ff0033; --vk: #0077ff; --sp: #1db954; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --acc: #2563eb;
     --r: 14px;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
          background: var(--bg); color: var(--ink); padding-bottom: 120px; }
   header { padding: 36px 20px 8px; max-width: 920px; margin: 0 auto; }
   header h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .logo { display: inline-flex; align-items: center; gap: 8px; }
   .dot { width: 26px; height: 26px; border-radius: 50%; display: inline-block; }
-  .dot.ya { background: var(--ya); } .dot.yt { background: var(--yt); }
+  .dot.ya { background: var(--ya); } .dot.yt { background: var(--yt); } .dot.vk { background: var(--vk); } .dot.sp { background: var(--sp); }
+  .pick { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+  .pick .lbl { color: var(--muted); font-size: 14px; margin-right: 4px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+  .seg button { background: transparent; color: var(--ink); padding: 6px 14px; border-radius: 999px; font-weight: 500; display: inline-flex; gap: 6px; align-items: center; }
+  .seg button .dot { width: 10px; height: 10px; }
+  .seg button.on { background: var(--ink); color: #fff; }
+  .warnbox { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 8px 12px; font-size: 13px; }
   .arrow { color: var(--muted); font-weight: 400; }
   header p { color: var(--muted); margin: 6px 0 0; }
   main { max-width: 920px; margin: 0 auto; padding: 12px 20px; display: flex; flex-direction: column; gap: 16px; }
@@ -115,7 +123,7 @@
 </head>
 <body>
 <header>
-  <h1><span class="logo"><span class="dot ya"></span>Яндекс Музыка</span><span class="arrow">→</span><span class="logo"><span class="dot yt"></span>YouTube Music</span></h1>
+  <h1><span class="logo"><span class="dot ya" id="h-src-dot"></span><span id="h-src">Яндекс Музыка</span></span><span class="arrow">→</span><span class="logo"><span class="dot yt" id="h-tgt-dot"></span><span id="h-tgt">YouTube Music</span></span></h1>
   <p>Бесплатно и без лимитов. Всё работает на вашем компьютере, данные никуда не уходят.</p>
 </header>
 
@@ -123,6 +131,14 @@
   <!-- 1. Подключения -->
   <section class="step" id="s1">
     <div class="step-h"><div class="num"><span>1</span></div><h2>Подключите аккаунты</h2></div>
+    <div class="pick">
+      <span><span class="lbl">Откуда</span><span class="seg" id="pick-src">
+        <button data-v="yandex" onclick="pick('source','yandex')"><span class="dot ya"></span>Яндекс Музыка</button>
+        <button data-v="vk" onclick="pick('source','vk')"><span class="dot vk"></span>VK Музыка</button></span></span>
+      <span><span class="lbl">Куда</span><span class="seg" id="pick-tgt">
+        <button data-v="youtube" onclick="pick('target','youtube')"><span class="dot yt"></span>YouTube Music</button>
+        <button data-v="spotify" onclick="pick('target','spotify')"><span class="dot sp"></span>Spotify</button></span></span>
+    </div>
     <div class="grid2">
       <div class="svc" id="ya-box">
         <div class="svc-h"><span class="dot ya"></span>Яндекс Музыка</div>
@@ -144,6 +160,27 @@
         </div>
       </div>
 
+      <div class="svc" id="vk-box" hidden>
+        <div class="svc-h"><span class="dot vk"></span>VK Музыка</div>
+        <div id="vk-on" class="connected" hidden><span>✓ <b id="vk-name"></b></span><button class="link" onclick="disconnect('vk')">Отключить</button></div>
+        <div id="vk-off">
+          <p class="hint" style="margin:0">Самый надёжный способ — вставить список треков (шаг 2). Подключение по токену экспериментальное: у VK нет открытого API для музыки.</p>
+          <details>
+            <summary>Подключить по токену (экспериментально)</summary>
+            <ol>
+              <li>Откройте <a href="https://oauth.vk.com/authorize?client_id=2685278&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=page&response_type=token&revoke=1" target="_blank">эту ссылку</a> (вход через приложение Kate Mobile) и разрешите доступ.</li>
+              <li>Скопируйте адрес страницы с <code>access_token=…</code> целиком и вставьте ниже.</li>
+              <li>Такой токен даёт полный доступ к аккаунту VK: храните его только у себя. Если VK не отдаст музыку — используйте вставку списка.</li>
+            </ol>
+            <div class="row" style="margin-top:8px">
+              <input type="text" id="vk-token" placeholder="Ссылка с access_token=… или токен">
+              <button onclick="connectVk()" id="vk-btn">Подключить</button>
+            </div>
+          </details>
+          <div class="err" id="vk-err"></div>
+        </div>
+      </div>
+
       <div class="svc" id="yt-box">
         <div class="svc-h"><span class="dot yt"></span>YouTube Music</div>
         <div id="yt-on" class="connected" hidden><span>✓ <b id="yt-name"></b></span><button class="link" onclick="disconnect('youtube')">Отключить</button></div>
@@ -161,16 +198,36 @@
           <div class="row"><button onclick="connectYoutube()" id="yt-btn">Подключить</button><span class="err" id="yt-err"></span></div>
         </div>
       </div>
+      <div class="svc" id="sp-box" hidden>
+        <div class="svc-h"><span class="dot sp"></span>Spotify</div>
+        <div id="sp-on" class="connected" hidden><span>✓ <b id="sp-name"></b></span><button class="link" onclick="disconnect('spotify')">Отключить</button></div>
+        <div id="sp-off">
+          <details>
+            <summary>Как подключить (один раз, ~3 минуты)</summary>
+            <ol>
+              <li>Откройте <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> и нажмите <b>Create app</b>.</li>
+              <li>Название любое. В <b>Redirect URIs</b> добавьте ровно <code id="sp-redirect"></code>, в API отметьте <b>Web API</b>.</li>
+              <li>Скопируйте <b>Client ID</b> из настроек приложения и вставьте ниже.</li>
+            </ol>
+            <div class="warnbox">С 2026 года Spotify требует Premium у владельца приложения. Переносить можно в свой аккаунт; чужой аккаунт нужно добавить в <b>User Management</b> приложения.</div>
+          </details>
+          <div class="row" style="margin-top:8px">
+            <input type="text" id="sp-client" placeholder="Client ID">
+            <button onclick="connectSpotify()" id="sp-btn">Войти через Spotify</button>
+          </div>
+          <div class="err" id="sp-err"></div>
+        </div>
+      </div>
     </div>
   </section>
 
   <!-- 2. Медиатека -->
   <section class="step locked" id="s2">
     <div class="step-h"><div class="num"><span>2</span></div><h2>Выберите, что перенести</h2>
-      <button class="ghost small" id="reload-btn" onclick="startExport()" hidden>Обновить из Яндекса</button></div>
+      <button class="ghost small" id="reload-btn" onclick="startExport()" hidden>Обновить</button></div>
     <div id="lib-empty">
-      <p class="hint">Загрузим список ваших плейлистов, лайков и альбомов из Яндекс Музыки.</p>
-      <button onclick="startExport()">Загрузить медиатеку</button>
+      <p class="hint" id="lib-empty-hint">Загрузим список ваших плейлистов, лайков и альбомов.</p>
+      <button onclick="startExport()" id="export-btn">Загрузить медиатеку</button>
     </div>
     <div id="lib-full" hidden>
       <div class="row" style="margin-bottom:10px">
@@ -180,11 +237,21 @@
       </div>
       <div class="sources" id="sources"></div>
     </div>
+    <div id="vk-paste" hidden style="margin-top:14px">
+      <details id="vk-paste-d">
+        <summary>Добавить плейлист списком треков</summary>
+        <p class="hint" style="margin-top:8px">По одной строке: <code>Исполнитель — Название</code> (подойдёт и дефис, табуляция или <code>;</code>, длительность в конце строки отбросим).
+          Список можно скопировать со страницы «Музыка» в VK или выгрузить расширением браузера.</p>
+        <input type="text" id="vk-pl-title" placeholder="Название плейлиста, например: VK · Моя музыка" style="margin-bottom:8px">
+        <textarea id="vk-pl-text" style="min-height:140px" placeholder="Кино — Группа крови&#10;Земфира - Хочешь?&#10;…"></textarea>
+        <div class="row" style="margin-top:8px"><button onclick="pasteVk()" id="vk-paste-btn">Добавить</button><span class="err" id="vk-paste-err"></span></div>
+      </details>
+    </div>
   </section>
 
   <!-- 3. Поиск -->
   <section class="step locked" id="s3">
-    <div class="step-h"><div class="num"><span>3</span></div><h2>Найдите треки в YouTube Music</h2></div>
+    <div class="step-h"><div class="num"><span>3</span></div><h2>Найдите треки в <span class="tgt-name">YouTube Music</span></h2></div>
     <p class="hint">Для каждого трека ищем совпадение по исполнителю, названию и длительности. Можно прервать — продолжит с того же места.</p>
     <div class="row">
       <button onclick="startMatch()" id="match-btn">Начать поиск</button>
@@ -196,11 +263,11 @@
   <section class="step locked" id="s4">
     <div class="step-h"><div class="num"><span>4</span></div><h2>Проверьте спорные треки</h2>
       <a href="/api/report.csv" class="small">Скачать отчёт CSV</a></div>
-    <p class="hint">«Проверить» — скорее всего верно, но стоит глянуть. Для ненайденных можно вставить ссылку на трек из YouTube Music.</p>
+    <p class="hint">«Проверить» — скорее всего верно, но стоит глянуть. Для ненайденных можно вставить ссылку на трек из <span class="tgt-name">YouTube Music</span>.</p>
     <div class="chips" id="chips"></div>
     <input type="search" id="q" placeholder="Поиск по исполнителю или треку" oninput="debouncedTracks()">
     <div class="tbl-wrap" style="margin-top:10px"><table>
-      <thead><tr><th>В Яндексе</th><th>Нашли в YouTube Music</th><th></th></tr></thead>
+      <thead><tr><th>Было в <span class="src-name">Яндексе</span></th><th>Нашли в <span class="tgt-name">YouTube Music</span></th><th></th></tr></thead>
       <tbody id="tracks"></tbody></table></div>
   </section>
 
@@ -208,12 +275,12 @@
   <section class="step locked" id="s5">
     <div class="step-h"><div class="num"><span>5</span></div><h2>Перенесите</h2></div>
     <div class="opts">
-      <label class="opt"><input type="checkbox" id="o-albums" onchange="saveOpts()"><span>Сохранить альбомы из избранного<small>Найдём и добавим в медиатеку YouTube Music</small></span></label>
-      <label class="opt"><input type="checkbox" id="o-like" onchange="saveOpts()"><span>Поставить лайки трекам из «Мне нравится»<small>Помимо плейлиста. Медленно — около секунды на трек</small></span></label>
+      <label class="opt" id="o-albums-row"><input type="checkbox" id="o-albums" onchange="saveOpts()"><span>Сохранить альбомы из избранного<small>Найдём и добавим в медиатеку <span class="tgt-name">YouTube Music</span></small></span></label>
+      <label class="opt"><input type="checkbox" id="o-like" onchange="saveOpts()"><span id="o-like-txt"></span></label>
       <label class="opt"><input type="checkbox" id="o-strict" onchange="saveOpts()"><span>Только уверенные совпадения<small>Не переносить треки со статусом «Проверить», которые вы не подтвердили</small></span></label>
       <label class="opt"><span style="width:18px"></span><span style="flex:1">Префикс к названиям плейлистов<input type="text" id="o-prefix" placeholder="например: Я · " onchange="saveOpts()" style="margin-top:6px;max-width:260px"></span></label>
     </div>
-    <button class="big" onclick="startImport()" id="import-btn">Перенести в YouTube Music</button>
+    <button class="big" onclick="startImport()" id="import-btn">Перенести в <span class="tgt-name">YouTube Music</span></button>
     <div class="result" id="result" hidden></div>
   </section>
 </main>
@@ -232,7 +299,9 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const JOB_NAMES = {export: "Загрузка медиатеки", match: "Поиск треков", import: "Перенос в YouTube Music"};
+const JOB_NAMES = {export: "Загрузка медиатеки", match: "Поиск треков", import: "Перенос"};
+const DOTS = {yandex: "ya", vk: "vk", youtube: "yt", spotify: "sp"};
+const SRC_IN = {yandex: "Яндексе", vk: "VK"};
 const ST_LABEL = {ok: "Найден", check: "Проверить", notfound: "Не найден", manual: "Подтверждён", excluded: "Исключён", pending: "Не искали"};
 let S = null, filter = "check", wasRunning = false, barHidden = false, logOpen = false;
 
@@ -258,6 +327,31 @@ async function connectYoutube() {
   catch (e) { $("yt-err").textContent = e.message; }
   $("yt-btn").disabled = false;
 }
+async function connectVk() {
+  $("vk-err").textContent = ""; $("vk-btn").disabled = true;
+  try { await api("/api/vk", {token: $("vk-token").value}); $("vk-token").value = ""; await refresh(); }
+  catch (e) { $("vk-err").textContent = e.message; }
+  $("vk-btn").disabled = false;
+}
+async function connectSpotify() {
+  $("sp-err").textContent = ""; $("sp-btn").disabled = true;
+  try { const r = await api("/api/spotify/login", {client_id: $("sp-client").value}); location.href = r.url; }
+  catch (e) { $("sp-err").textContent = e.message; $("sp-btn").disabled = false; }
+}
+async function pasteVk() {
+  $("vk-paste-err").textContent = ""; $("vk-paste-btn").disabled = true;
+  try {
+    const r = await api("/api/vk/paste", {title: $("vk-pl-title").value, text: $("vk-pl-text").value});
+    toast(`«${r.title}»: ${r.count} треков` + (r.skipped_count ? `, не распознано строк: ${r.skipped_count}` : ""));
+    if (r.skipped_count) $("vk-paste-err").textContent = "Не распознаны: " + r.skipped.join(" | ");
+    $("vk-pl-text").value = ""; $("vk-pl-title").value = ""; await refresh(); loadTracks();
+  } catch (e) { $("vk-paste-err").textContent = e.message; }
+  $("vk-paste-btn").disabled = false;
+}
+async function removeVk(key) { if (!confirm("Убрать этот список?")) return; await api("/api/vk/remove/" + key, {}); refresh(); loadTracks(); }
+async function pick(what, v) {
+  try { await api("/api/settings", {[what]: v}); await refresh(); loadTracks(); } catch (e) { toast(e.message); }
+}
 async function disconnect(s) { await api("/api/disconnect/" + s, {}); refresh(); }
 
 // ---------- задачи ----------
@@ -269,7 +363,7 @@ const startMatch = () => run("/api/match");
 function startImport() {
   const st = S.stats || {};
   const n = st.ok + st.manual + (S.options.strict ? 0 : st.check);
-  if (!confirm(`Создать приватные плейлисты в YouTube Music (${n} треков)?`)) return;
+  if (!confirm(`Создать приватные плейлисты в ${S.target_name} (${n} треков)?`)) return;
   run("/api/import");
 }
 async function stopJob() { await api("/api/stop", {}); toast("Останавливаю…"); }
@@ -300,8 +394,8 @@ async function loadTracks() {
     `<tr><td colspan="3" class="empty">${filter === "check" || filter === "notfound" ? "Здесь пусто — отлично 👌" : "Нет треков"}</td></tr>`;
 }
 function rowHtml(r) {
-  const yt = r.videoId
-    ? `<a href="https://music.youtube.com/watch?v=${esc(r.videoId)}" target="_blank">${esc(r.yt_title)}</a><div class="sub">${esc(r.yt_artists)}${r.score != null && r.status !== "manual" ? ` · совпадение ${Math.round(r.score*100)}%` : ""}</div>`
+  const yt = r.ref
+    ? `<a href="${esc(r.url)}" target="_blank">${esc(r.t_title)}</a><div class="sub">${esc(r.t_artists)}${r.score != null && r.status !== "manual" ? ` · совпадение ${Math.round(r.score*100)}%` : ""}</div>`
     : `<span class="sub">—</span>`;
   let acts = "";
   if (r.status === "check") acts += `<button class="small" onclick="act('${r.id}','approve')">Верно</button>`;
@@ -321,15 +415,32 @@ async function setUrl(id) {
 
 // ---------- отрисовка ----------
 function render() {
-  const connected = S.yandex && S.youtube;
-  $("ya-on").hidden = !S.yandex; $("ya-off").hidden = !!S.yandex; $("ya-name").textContent = S.yandex || "";
-  $("yt-on").hidden = !S.youtube; $("yt-off").hidden = !!S.youtube; $("yt-name").textContent = S.youtube || "";
+  const src = S.source, tgt = S.target, isVk = src === "vk";
+  const srcOn = !!S[src], tgtOn = !!S[tgt];
+  const connected = (srcOn || isVk) && tgtOn;
+  document.querySelectorAll("#pick-src button").forEach(b => b.classList.toggle("on", b.dataset.v === src));
+  document.querySelectorAll("#pick-tgt button").forEach(b => b.classList.toggle("on", b.dataset.v === tgt));
+  $("h-src").textContent = S.source_name; $("h-tgt").textContent = S.target_name;
+  $("h-src-dot").className = "dot " + DOTS[src]; $("h-tgt-dot").className = "dot " + DOTS[tgt];
+  document.querySelectorAll(".tgt-name").forEach(e => e.textContent = S.target_name);
+  document.querySelectorAll(".src-name").forEach(e => e.textContent = SRC_IN[src]);
+  $("ya-box").hidden = src !== "yandex"; $("vk-box").hidden = src !== "vk";
+  $("yt-box").hidden = tgt !== "youtube"; $("sp-box").hidden = tgt !== "spotify";
+  for (const [k, id] of [["yandex", "ya"], ["vk", "vk"], ["youtube", "yt"], ["spotify", "sp"]]) {
+    $(id + "-on").hidden = !S[k]; $(id + "-off").hidden = !!S[k]; $(id + "-name").textContent = S[k] || "";
+  }
+  $("sp-redirect").textContent = S.spotify_redirect;
+  if (!$("sp-client").value && S.spotify_client_id && document.activeElement !== $("sp-client")) $("sp-client").value = S.spotify_client_id;
   $("s1").classList.toggle("done", !!connected);
 
   const busy = S.job.running;
-  $("s2").classList.toggle("locked", !S.yandex);
-  const L = S.library;
-  $("lib-empty").hidden = !!L; $("lib-full").hidden = !L; $("reload-btn").hidden = !L;
+  $("s2").classList.toggle("locked", !(srcOn || isVk));
+  const L = S.library && S.library.sources.length ? S.library : null;
+  $("lib-empty").hidden = !!L || (isVk && !srcOn); $("lib-full").hidden = !L; $("reload-btn").hidden = !L || !srcOn;
+  $("export-btn").textContent = isVk ? "Загрузить музыку из VK" : "Загрузить медиатеку";
+  $("lib-empty-hint").textContent = isVk ? "Загрузим «Мою музыку» и плейлисты из VK." : "Загрузим список ваших плейлистов, лайков и альбомов из Яндекс Музыки.";
+  $("vk-paste").hidden = !isVk;
+  if (isVk && !L) $("vk-paste-d").open = true;
   $("s2").classList.toggle("done", !!L && S.selected.length > 0);
   if (L) {
     const total = L.sources.reduce((a, s) => a + s.count, 0);
@@ -338,7 +449,7 @@ function render() {
     const kinds = {likes: "", playlist: "", liked_playlist: '<span class="tag">в избранном</span>'};
     $("sources").innerHTML = L.sources.map(s => `<label class="src"><input type="checkbox" ${sel.has(s.key) ? "checked" : ""}
        onchange="toggleSource('${s.key}', this.checked)"><span class="t">${s.kind === "likes" ? "❤️ " : ""}${esc(s.title)}${kinds[s.kind]}</span>
-       <span class="c">${s.count}</span></label>`).join("");
+       <span class="c">${s.count}</span>${s.key.startsWith("paste") ? `<button class="link small" onclick="event.preventDefault(); removeVk('${s.key}')">убрать</button>` : ""}</label>`).join("");
   }
 
   const st = S.stats;
@@ -362,14 +473,18 @@ function render() {
   $("import-btn").disabled = busy;
   const o = S.options;
   if (document.activeElement !== $("o-prefix")) $("o-prefix").value = o.prefix || "";
+  $("o-albums-row").hidden = isVk;
+  $("o-like-txt").innerHTML = tgt === "spotify"
+    ? `Добавить треки из «${isVk ? "Моей музыки" : "Мне нравится"}» в «Любимые треки» Spotify<small>Помимо плейлиста. Быстро — пачками по 40</small>`
+    : `Поставить лайки трекам из «${isVk ? "Моей музыки" : "Мне нравится"}»<small>Помимо плейлиста. Медленно — около секунды на трек</small>`;
   $("o-albums").checked = !!o.albums; $("o-like").checked = !!o.like_songs; $("o-strict").checked = !!o.strict;
   const I = S.imported;
   $("result").hidden = !I || !I.playlists.length;
   $("s5").classList.toggle("done", !!(I && I.playlists.length && !busy));
   if (I) {
-    $("result").innerHTML = `<b>В YouTube Music создано:</b><ul>${I.playlists.map(p =>
-      `<li><a href="https://music.youtube.com/playlist?list=${esc(p.id)}" target="_blank">${esc(p.title)}</a> — ${p.added} треков</li>`).join("")}</ul>` +
-      (I.liked ? `<div>Лайков поставлено: ${I.liked}</div>` : "") +
+    $("result").innerHTML = `<b>В ${esc(S.target_name)} создано:</b><ul>${I.playlists.map(p =>
+      `<li><a href="${esc(p.url)}" target="_blank">${esc(p.title)}</a> — ${p.added} треков</li>`).join("")}</ul>` +
+      (I.liked ? `<div>${tgt === "spotify" ? "Добавлено в «Любимые треки»" : "Лайков поставлено"}: ${I.liked}</div>` : "") +
       (I.albums ? `<div>Альбомов сохранено: ${I.albums}</div>` : "") +
       (I.albums_missing.length ? `<details style="margin-top:6px"><summary>Не нашли альбомы (${I.albums_missing.length}) — добавьте вручную</summary><ul>${I.albums_missing.map(a => `<li>${esc(a)}</li>`).join("")}</ul></details>` : "");
   }
@@ -377,7 +492,7 @@ function render() {
   // панель задачи
   const J = S.job;
   if (J.name && !barHidden) $("jobbar").classList.add("show");
-  $("job-title").textContent = (JOB_NAMES[J.name] || "") + (J.running ? "…" : J.error ? " — ошибка" : " — завершено");
+  $("job-title").textContent = (J.name === "import" ? "Перенос в " + S.target_name : JOB_NAMES[J.name] || "") + (J.running ? "…" : J.error ? " — ошибка" : " — завершено");
   $("job-count").textContent = J.total ? `${J.done} / ${J.total}` : "";
   $("job-bar").style.width = J.total ? (100 * J.done / J.total) + "%" : (J.running ? "15%" : "100%");
   $("job-cur").textContent = J.running ? J.current : (J.error || "");
