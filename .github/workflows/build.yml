@@ -1,11 +1,12 @@
 name: Сборка приложений
 
 # Собирает .dmg для macOS (Apple Silicon и Intel) и установщик .exe для Windows.
-# На каждый push — артефакты в Actions; на тег vX.Y.Z — ещё и GitHub Release.
+# На каждый push в main и на каждый PR — артефакты в Actions; на тег vX.Y.Z — ещё и GitHub Release.
 on:
   push:
     branches: [main, installers]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -36,6 +37,7 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean --windowed --name ya2ytm \
             --osx-bundle-identifier io.github.yereke-one.ya2ytm \
+            --icon packaging/icon.icns \
             --add-data "static:static" --collect-data ytmusicapi app.py
           # без иконки в Dock: приложение живёт во вкладке браузера, выход — кнопкой на странице
           /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" dist/ya2ytm.app/Contents/Info.plist
@@ -67,7 +69,7 @@ jobs:
       - name: Зависимости
         run: pip install -r requirements.txt pyinstaller
       - name: Сборка .exe
-        run: pyinstaller --noconfirm --clean --windowed --name ya2ytm --add-data "static;static" --collect-data ytmusicapi app.py
+        run: pyinstaller --noconfirm --clean --windowed --name ya2ytm --icon packaging\icon.ico --add-data "static;static" --collect-data ytmusicapi app.py
       - name: Проверка запуска
         shell: pwsh
         run: |

@@ -1,3 +1,5 @@
+<img src="packaging/icon.png" width="96" align="right" alt="">
+
 # Transfer your music library from Yandex Music / VK to YouTube Music / Spotify
 
 **ya2ytm** — перенос медиатеки из Яндекс Музыки и VK Музыки в YouTube Music или Spotify
