@@ -8,12 +8,15 @@ import time
 import traceback
 import webbrowser
 
-from flask import Flask, jsonify, request, send_from_directory, Response
+from flask import Flask, jsonify, request, send_from_directory, Response, redirect
 
 import core
+import spotify
 
 app = Flask(__name__, static_folder="static")
 PORT = int(os.environ.get("PORT", 8765))
+SPOTIFY_REDIRECT = f"http://127.0.0.1:{PORT}/api/spotify/callback"
+spotify_pending = {}  # PKCE на время входа в Spotify
 
 
 # ---------- фоновая задача ----------
@@ -88,8 +91,38 @@ def set_cfg(**kw):
     return c
 
 
-def lib():
-    return core.load(core.LIB_FILE, None)
+def source(c=None):
+    s = (c or cfg()).get("source", "yandex")
+    return s if s in core.SOURCES else "yandex"
+
+
+def target(c=None):
+    t = (c or cfg()).get("target", "youtube")
+    return t if t in core.TARGETS else "youtube"
+
+
+def selected(c=None):
+    """Выбранные плейлисты храним отдельно для каждого источника."""
+    c = c or cfg()
+    by = c.get("selected_by_source") or {}
+    if source(c) == "yandex" and "yandex" not in by:
+        return c.get("selected", [])  # старый формат
+    return by.get(source(c), [])
+
+
+def set_selected(keys):
+    c = cfg()
+    by = c.get("selected_by_source") or {}
+    by[source(c)] = keys
+    return set_cfg(selected_by_source=by)
+
+
+def lib(c=None):
+    return core.load(core.lib_file(source(c)), None)
+
+
+def tclass(c=None):
+    return core.target_class(target(c))
 
 
 def match_stats(library, selected, matches):
@@ -121,12 +154,21 @@ def index():
 @app.get("/api/state")
 def state():
     c = cfg()
-    library = lib()
+    library = lib(c)
+    src, tgt = source(c), target(c)
     out = {
+        "source": src,
+        "target": tgt,
+        "source_name": core.SOURCES[src],
+        "target_name": core.TARGETS[tgt],
         "yandex": c.get("yandex_name"),
+        "vk": c.get("vk_name"),
         "youtube": c.get("youtube_name"),
+        "spotify": c.get("spotify_name"),
+        "spotify_client_id": c.get("spotify_client_id", ""),
+        "spotify_redirect": SPOTIFY_REDIRECT,
         "job": job.view(),
-        "selected": c.get("selected", []),
+        "selected": selected(c),
         "options": c.get("options", {"prefix": "", "strict": False, "like_songs": False, "albums": True}),
         "library": None,
         "stats": None,
@@ -137,13 +179,14 @@ def state():
             "exported_at": library.get("exported_at"),
             "sources": [{"key": s["key"], "title": s["title"], "kind": s["kind"], "count": len(s["tracks"])}
                         for s in library["sources"]],
-            "albums": len(library["albums"]),
+            "albums": len(library.get("albums", [])),
         }
-        out["stats"] = match_stats(library, c.get("selected", []), core.load(core.MATCH_FILE, {}))
-    st = core.load(core.STATE_FILE, None)
+        out["stats"] = match_stats(library, selected(c), core.load_matches(tgt))
+    st = core.load(core.state_file(src, tgt), None)
     if st:
         out["imported"] = {
-            "playlists": [{"title": v.get("title", k.split(":", 1)[-1]), "id": v["id"], "added": v["added"]}
+            "playlists": [{"title": v.get("title", k.split(":", 1)[-1]), "id": v["id"], "added": v["added"],
+                           "url": tclass(c).playlist_url(v["id"])}
                           for k, v in st.get("playlists", {}).items()],
             "liked": len(st.get("liked", [])),
             "albums": len(st.get("albums", {})),
@@ -180,12 +223,83 @@ def connect_youtube():
     return jsonify(name=name)
 
 
+@app.post("/api/vk")
+def connect_vk():
+    token = core.vk_token_from_text((request.json or {}).get("token", ""))
+    if not token:
+        return jsonify(error="Вставьте токен или ссылку с access_token=…"), 400
+    try:
+        name = core.vk_check(token)
+    except Exception as e:
+        return jsonify(error=f"VK не отдал музыку по этому токену: {e}. "
+                             "Можно перенести треки списком — вставьте их ниже."), 400
+    set_cfg(vk_token=token, vk_name=name)
+    return jsonify(name=name)
+
+
+@app.post("/api/vk/paste")
+def vk_paste():
+    body = request.json or {}
+    try:
+        res = core.vk_paste_source(body.get("title", ""), body.get("text", ""))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    # новый плейлист сразу отмечаем выбранным
+    lib_vk = core.load(core.lib_file("vk"), {"sources": []})
+    key = next((s["key"] for s in lib_vk["sources"] if s["title"] == res["title"] and s["key"].startswith("paste")), None)
+    c = cfg()
+    by = c.get("selected_by_source") or {}
+    if key and key not in by.get("vk", []):
+        by["vk"] = by.get("vk", []) + [key]
+        set_cfg(selected_by_source=by)
+    return jsonify(res)
+
+
+@app.post("/api/vk/remove/<key>")
+def vk_remove(key):
+    core.vk_remove_source(key)
+    return jsonify(ok=True)
+
+
+@app.post("/api/spotify/login")
+def spotify_login():
+    client_id = ((request.json or {}).get("client_id") or cfg().get("spotify_client_id") or "").strip()
+    if not client_id or len(client_id) < 20:
+        return jsonify(error="Вставьте Client ID приложения Spotify"), 400
+    set_cfg(spotify_client_id=client_id)
+    url, pending = spotify.auth_url(client_id, SPOTIFY_REDIRECT)
+    spotify_pending.clear()
+    spotify_pending.update(pending)
+    return jsonify(url=url)
+
+
+@app.get("/api/spotify/callback")
+def spotify_callback():
+    err = request.args.get("error")
+    if err or request.args.get("state") != spotify_pending.get("state"):
+        msg = err or "не совпал state — начните вход заново"
+        return Response(f"<meta charset=utf-8><p>Spotify: ошибка входа ({msg}). <a href='/'>Назад</a></p>", status=400)
+    try:
+        spotify.exchange_code(spotify_pending, request.args.get("code", ""))
+        set_cfg(spotify_name=spotify.check())
+    except Exception as e:
+        return Response(f"<meta charset=utf-8><p>Spotify: {e}. <a href='/'>Назад</a></p>", status=400)
+    spotify_pending.clear()
+    return redirect("/")
+
+
 @app.post("/api/disconnect/<service>")
 def disconnect(service):
     c = cfg()
     if service == "yandex":
         c.pop("yandex_token", None)
         c.pop("yandex_name", None)
+    elif service == "vk":
+        c.pop("vk_token", None)
+        c.pop("vk_name", None)
+    elif service == "spotify":
+        c.pop("spotify_name", None)
+        spotify.disconnect()
     elif service == "youtube":
         c.pop("youtube_name", None)
         if os.path.exists(core.AUTH_FILE):
@@ -196,15 +310,17 @@ def disconnect(service):
 
 @app.post("/api/export")
 def start_export():
-    token = cfg().get("yandex_token")
+    c = cfg()
+    src = source(c)
+    token = c.get(f"{src}_token")
     if not token:
-        return jsonify(error="Сначала подключите Яндекс"), 400
+        return jsonify(error=f"Сначала подключите {core.SOURCES[src]}"), 400
+    export = core.export_library if src == "yandex" else core.export_vk
 
     def run():
-        library = core.export_library(token, job.add_log, job.progress, job.check_stop)
-        c = cfg()
-        if not c.get("selected"):
-            set_cfg(selected=[s["key"] for s in library["sources"]])
+        library = export(token, job.add_log, job.progress, job.check_stop)
+        if not selected():
+            set_selected([s["key"] for s in library["sources"]])
 
     return jsonify(ok=job.start("export", run)) if not job.running else (jsonify(error="Уже идёт задача"), 409)
 
@@ -212,12 +328,19 @@ def start_export():
 @app.post("/api/settings")
 def settings():
     body = request.json or {}
+    if job.running and ("source" in body or "target" in body):
+        return jsonify(error="Дождитесь окончания задачи"), 409
     kw = {}
-    if "selected" in body:
-        kw["selected"] = body["selected"]
     if "options" in body:
         kw["options"] = body["options"]
-    return jsonify(set_cfg(**kw).get("options", {}))
+    if body.get("source") in core.SOURCES:
+        kw["source"] = body["source"]
+    if body.get("target") in core.TARGETS:
+        kw["target"] = body["target"]
+    c = set_cfg(**kw)
+    if "selected" in body:
+        c = set_selected(body["selected"])
+    return jsonify(c.get("options", {}))
 
 
 @app.post("/api/match")
@@ -225,12 +348,14 @@ def start_match():
     library = lib()
     if not library:
         return jsonify(error="Сначала загрузите медиатеку"), 400
-    if not cfg().get("youtube_name"):
-        return jsonify(error="Сначала подключите YouTube Music"), 400
-    selected = cfg().get("selected", [])
+    c = cfg()
+    tgt = target(c)
+    if not c.get(f"{tgt}_name"):
+        return jsonify(error=f"Сначала подключите {core.TARGETS[tgt]}"), 400
+    sel = selected(c)
     if job.running:
         return jsonify(error="Уже идёт задача"), 409
-    job.start("match", lambda: core.match_library(library, selected, job.add_log, job.progress, job.check_stop))
+    job.start("match", lambda: core.match_library(library, sel, job.add_log, job.progress, job.check_stop, tgt))
     return jsonify(ok=True)
 
 
@@ -243,8 +368,9 @@ def start_import():
     if job.running:
         return jsonify(error="Уже идёт задача"), 409
     opts = c.get("options", {})
-    job.start("import", lambda: core.import_library(library, c.get("selected", []), opts,
-                                                    job.add_log, job.progress, job.check_stop))
+    src, tgt, sel = source(c), target(c), selected(c)
+    job.start("import", lambda: core.import_library(library, sel, opts, job.add_log, job.progress,
+                                                    job.check_stop, src, tgt))
     return jsonify(ok=True)
 
 
@@ -261,9 +387,11 @@ def tracks():
         return jsonify([])
     status = request.args.get("status", "all")
     q = request.args.get("q", "").lower().strip()
-    matches = core.load(core.MATCH_FILE, {})
+    c = cfg()
+    tc = tclass(c)
+    matches = core.load_matches(target(c))
     out, seen = [], set()
-    for s in core.selected_sources(library, cfg().get("selected", [])):
+    for s in core.selected_sources(library, selected(c)):
         for t in s["tracks"]:
             if t["id"] in seen:
                 continue
@@ -274,8 +402,9 @@ def tracks():
                 continue
             row = {"id": t["id"], "artists": ", ".join(t["artists"]), "title": t["title"],
                    "version": t.get("version", ""), "source": s["title"], "status": st,
-                   "score": (m or {}).get("score"), "videoId": (m or {}).get("videoId"),
-                   "yt_title": (m or {}).get("yt_title", ""), "yt_artists": (m or {}).get("yt_artists", "")}
+                   "score": (m or {}).get("score"), "ref": (m or {}).get("ref"),
+                   "url": tc.track_url(m["ref"]) if m and m.get("ref") else "",
+                   "t_title": (m or {}).get("t_title", ""), "t_artists": (m or {}).get("t_artists", "")}
             if q and q not in (row["artists"] + " " + row["title"]).lower():
                 continue
             out.append(row)
@@ -286,35 +415,39 @@ def tracks():
 def edit_track(tid):
     body = request.json or {}
     action = body.get("action")
-    matches = core.load(core.MATCH_FILE, {})
+    tgt = target()
+    matches = core.load_matches(tgt)
     m = matches.setdefault(tid, {"status": "notfound", "score": 0})
     if action == "exclude":
         m["excluded"] = True
     elif action == "include":
         m.pop("excluded", None)
     elif action == "approve":
-        if m.get("videoId"):
+        if m.get("ref"):
             m["status"] = "manual"
     elif action == "set_url":
-        vid = core.parse_video_id(body.get("url", ""))
-        if not vid:
-            return jsonify(error="Не похоже на ссылку YouTube / YouTube Music"), 400
-        m.update(status="manual", videoId=vid, yt_title="(указан вручную)", yt_artists="", score=1.0)
+        ref = core.target_class(tgt).parse_ref(body.get("url", ""))
+        if not ref:
+            return jsonify(error=f"Не похоже на ссылку на трек {core.TARGETS[tgt]}"), 400
+        m.update(status="manual", ref=ref, t_title="(указан вручную)", t_artists="", score=1.0)
         m.pop("excluded", None)
     else:
         return jsonify(error="Неизвестное действие"), 400
-    core.save(core.MATCH_FILE, matches)
+    core.save_matches(tgt, matches)
     return jsonify(m)
 
 
 @app.get("/api/report.csv")
 def report():
-    library = lib() or {"sources": []}
-    matches = core.load(core.MATCH_FILE, {})
+    c = cfg()
+    library = lib(c) or {"sources": []}
+    tc = tclass(c)
+    matches = core.load_matches(target(c))
+    sn, tn = core.SOURCES[source(c)], core.TARGETS[target(c)]
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["Откуда", "Исполнитель (Яндекс)", "Трек (Яндекс)", "Статус", "Score",
-                "Исполнитель (YTM)", "Трек (YTM)", "Ссылка"])
+    w.writerow(["Откуда", f"Исполнитель ({sn})", f"Трек ({sn})", "Статус", "Score",
+                f"Исполнитель ({tn})", f"Трек ({tn})", "Ссылка"])
     for s in library["sources"]:
         for t in s["tracks"]:
             m = matches.get(t["id"])
@@ -322,8 +455,8 @@ def report():
                 continue
             w.writerow([s["title"], ", ".join(t["artists"]), t["title"],
                         "excluded" if m.get("excluded") else m["status"], m.get("score"),
-                        m.get("yt_artists", ""), m.get("yt_title", ""),
-                        f"https://music.youtube.com/watch?v={m['videoId']}" if m.get("videoId") else ""])
+                        m.get("t_artists", ""), m.get("t_title", ""),
+                        tc.track_url(m["ref"]) if m.get("ref") else ""])
     return Response("﻿" + buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=report.csv"})
 
@@ -333,8 +466,9 @@ def reset():
     if job.running:
         return jsonify(error="Дождитесь окончания задачи"), 409
     what = (request.json or {}).get("what")
-    files = {"matches": [core.MATCH_FILE], "import": [core.STATE_FILE],
-             "all": [core.LIB_FILE, core.MATCH_FILE, core.STATE_FILE]}.get(what, [])
+    c = cfg()
+    lf, mf, sf = core.lib_file(source(c)), core.match_file(target(c)), core.state_file(source(c), target(c))
+    files = {"matches": [mf], "import": [sf], "all": [lf, mf, sf]}.get(what, [])
     for f in files:
         if os.path.exists(f):
             os.remove(f)

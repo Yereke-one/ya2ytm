@@ -1,4 +1,7 @@
-"""Логика переноса Яндекс Музыка → YouTube Music (без интерфейса)."""
+"""Логика переноса (без интерфейса).
+
+Источники: Яндекс Музыка, VK Музыка. Куда: YouTube Music, Spotify.
+"""
 import json
 import os
 import re
@@ -10,11 +13,28 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 os.makedirs(DATA, exist_ok=True)
 P = lambda name: os.path.join(DATA, name)  # noqa: E731
 
-CONFIG_FILE = P("config.json")      # токен Яндекса, настройки
+CONFIG_FILE = P("config.json")      # токены, настройки
 AUTH_FILE = P("browser.json")       # авторизация YouTube Music
 LIB_FILE = P("library.json")        # выгрузка из Яндекса
-MATCH_FILE = P("matches.json")      # найденные соответствия
-STATE_FILE = P("import_state.json")  # что уже создано в YouTube Music
+MATCH_FILE = P("matches.json")      # найденные соответствия (YouTube Music)
+STATE_FILE = P("import_state.json")  # что уже создано (Яндекс → YouTube Music)
+
+SOURCES = {"yandex": "Яндекс Музыка", "vk": "VK Музыка"}
+TARGETS = {"youtube": "YouTube Music", "spotify": "Spotify"}
+
+
+def lib_file(source="yandex"):
+    return LIB_FILE if source == "yandex" else P(f"library_{source}.json")
+
+
+def match_file(target="youtube"):
+    return MATCH_FILE if target == "youtube" else P(f"matches_{target}.json")
+
+
+def state_file(source="yandex", target="youtube"):
+    if source == "yandex" and target == "youtube":
+        return STATE_FILE
+    return P(f"import_state_{source}_{target}.json")
 
 SEARCH_DELAY = 0.4
 WRITE_DELAY = 0.6
@@ -40,6 +60,25 @@ def save(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
+
+
+def load_matches(target="youtube"):
+    """Соответствия трек → трек в целевом сервисе.
+
+    Формат: {"status", "score", "ref", "t_title", "t_artists"}. Старые файлы
+    (videoId / yt_title / yt_artists) переводятся в новый формат при чтении.
+    """
+    matches = load(match_file(target), {})
+    for m in matches.values():
+        if "videoId" in m:
+            m["ref"] = m.pop("videoId")
+            m["t_title"] = m.pop("yt_title", "")
+            m["t_artists"] = m.pop("yt_artists", "")
+    return matches
+
+
+def save_matches(target, matches):
+    save(match_file(target), matches)
 
 
 def retry(fn, *a, tries=4, log=None, **kw):
@@ -173,6 +212,170 @@ def export_library(token, log, progress, stop):
     return lib
 
 
+# ---------- 1б. экспорт из VK ----------
+# У VK нет официального API для музыки. Методы audio.* отвечают только токенам
+# «аудио-совместимых» клиентов (например, Kate Mobile) и могут перестать работать.
+# Надёжный путь — вставить список треков текстом (vk_paste_source).
+
+VK_API = "https://api.vk.com/method/"
+VK_VERSION = "5.131"
+VK_UA = "KateMobileAndroid/56 lite-460 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)"
+VK_DELAY = 0.35
+
+
+def vk_token_from_text(text):
+    text = (text or "").strip()
+    if "access_token=" in text:
+        text = text.split("access_token=")[1].split("&")[0]
+    return text
+
+
+def _vk_call(session, token, method, **params):
+    params.update(access_token=token, v=VK_VERSION)
+    r = session.get(VK_API + method, params=params, timeout=30).json()
+    time.sleep(VK_DELAY)
+    if "error" in r:
+        err = r["error"]
+        raise RuntimeError(f"VK {method}: {err.get('error_msg')} (код {err.get('error_code')})")
+    return r["response"]
+
+
+def _vk_session():
+    import requests
+    s = requests.Session()
+    s.headers["User-Agent"] = VK_UA
+    return s
+
+
+def split_artists(s):
+    parts = re.split(r",\s*|\s+&\s+|\s+(?:feat|ft)\.?\s+", s or "")
+    return [p.strip() for p in parts if p.strip()]
+
+
+def vk_audio_to_dict(a):
+    return {
+        "id": f"vk_{a.get('owner_id')}_{a.get('id')}",
+        "title": a.get("title") or "",
+        "version": a.get("subtitle") or "",
+        "artists": split_artists(a.get("artist")),
+        "album": (a.get("album") or {}).get("title", ""),
+        "duration": a.get("duration") or 0,
+    }
+
+
+def vk_check(token):
+    me = _vk_call(_vk_session(), token, "users.get")[0]
+    name = f"{me.get('first_name', '')} {me.get('last_name', '')}".strip() or "аккаунт VK"
+    # сразу проверим, что токен подходит для музыки
+    _vk_call(_vk_session(), token, "audio.get", owner_id=me["id"], count=1)
+    return name
+
+
+def export_vk(token, log, progress, stop):
+    sess = _vk_session()
+    call = lambda m, **p: retry(_vk_call, sess, token, m, log=log, tries=3, **p)  # noqa: E731
+    me = call("users.get")[0]["id"]
+
+    def audios(**params):
+        out, offset = [], 0
+        while True:
+            stop()
+            resp = call("audio.get", count=200, offset=offset, **params)
+            items = resp.get("items", [])
+            out += [vk_audio_to_dict(a) for a in items if a.get("title")]
+            offset += len(items)
+            if not items or offset >= resp.get("count", 0):
+                return out
+
+    sources = [{"key": "likes", "title": "Моя музыка (VK)", "kind": "likes", "tracks": audios(owner_id=me)}]
+    log(f"«Моя музыка»: {len(sources[0]['tracks'])} треков")
+
+    pls, offset = [], 0
+    while True:
+        resp = call("audio.getPlaylists", owner_id=me, count=100, offset=offset)
+        items = resp.get("items", [])
+        pls += items
+        offset += len(items)
+        if not items or offset >= resp.get("count", 0):
+            break
+    for n, pl in enumerate(pls):
+        stop()
+        progress(n, len(pls), pl.get("title", ""))
+        orig = pl.get("original") or {}
+        owner = orig.get("owner_id", pl["owner_id"])
+        params = {"owner_id": owner, "playlist_id": orig.get("playlist_id", pl["id"])}
+        if orig.get("access_key") or pl.get("access_key"):
+            params["access_key"] = orig.get("access_key") or pl.get("access_key")
+        try:
+            tracks = audios(**params)
+        except Exception as e:
+            log(f"Не удалось прочитать «{pl.get('title')}»: {e}", "warn")
+            continue
+        kind = "playlist" if owner == me else "liked_playlist"
+        sources.append({"key": f"pl{n}", "title": pl.get("title", f"Плейлист {n}"), "kind": kind, "tracks": tracks})
+        log(f"Плейлист «{pl.get('title')}»: {len(tracks)} треков")
+
+    lib = load(lib_file("vk"), {"sources": [], "albums": []})
+    pasted = [s for s in lib["sources"] if s["key"].startswith("paste")]
+    lib = {"sources": sources + pasted, "albums": [], "exported_at": int(time.time())}
+    save(lib_file("vk"), lib)
+    progress(len(pls), len(pls), "")
+    return lib
+
+
+DURATION_RE = re.compile(r"\s+\d{1,2}:\d{2}(?::\d{2})?\s*$")
+
+
+def parse_track_lines(text):
+    """Список «Исполнитель — Название» по строке. Понимает тире, дефис с пробелами,
+    табуляцию и «;» (CSV из Excel), длительность в конце строки отбрасывает."""
+    import hashlib
+    out, bad = [], []
+    for raw in (text or "").splitlines():
+        line = raw.strip().lstrip("﻿")
+        if not line or line.startswith("#"):
+            continue
+        line = DURATION_RE.sub("", line)
+        m = (re.match(r"^(.+?)\s+[—–-]\s+(.+)$", line) or re.match(r"^(.+?)\t+(.+)$", line)
+             or re.match(r"^(.+?)\s*;\s*(.+)$", line))
+        if not m:
+            bad.append(raw)
+            continue
+        artist, title = m.group(1).strip(), m.group(2).strip()
+        tid = "vkp_" + hashlib.sha1(f"{artist.lower()}|{title.lower()}".encode()).hexdigest()[:16]
+        out.append({"id": tid, "title": title, "version": "", "artists": split_artists(artist),
+                    "album": "", "duration": 0})
+    return out, bad
+
+
+def vk_paste_source(title, text):
+    tracks, bad = parse_track_lines(text)
+    if not tracks:
+        raise ValueError("Не нашли ни одной строки вида «Исполнитель — Название»")
+    lib = load(lib_file("vk"), {"sources": [], "albums": []})
+    title = (title or "").strip() or "VK Музыка"
+    existing = next((s for s in lib["sources"] if s["key"].startswith("paste") and s["title"] == title), None)
+    if existing:
+        existing["tracks"] = tracks
+    else:
+        n = sum(1 for s in lib["sources"] if s["key"].startswith("paste"))
+        key = f"paste{n}"
+        while any(s["key"] == key for s in lib["sources"]):
+            n += 1
+            key = f"paste{n}"
+        lib["sources"].append({"key": key, "title": title, "kind": "playlist", "tracks": tracks})
+    lib["exported_at"] = int(time.time())
+    save(lib_file("vk"), lib)
+    return {"title": title, "count": len(tracks), "skipped": bad[:20], "skipped_count": len(bad)}
+
+
+def vk_remove_source(key):
+    lib = load(lib_file("vk"), None)
+    if lib:
+        lib["sources"] = [s for s in lib["sources"] if s["key"] != key]
+        save(lib_file("vk"), lib)
+
+
 # ---------- 2. сопоставление ----------
 
 TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
@@ -219,140 +422,296 @@ def score(src, cand):
     return round(0.5 * t + 0.35 * a + 0.15 * d, 3)
 
 
-def find_track(yt, src, log=None):
-    artist = src["artists"][0] if src["artists"] else ""
-    query = f"{artist} {src['title']} {src.get('version', '')}".strip()
-    best, best_s = None, 0.0
-    for flt in ("songs", "videos"):
-        res = retry(yt.search, query, filter=flt, limit=5, log=log) or []
+# ---------- цели: YouTube Music и Spotify ----------
+
+class YouTubeTarget:
+    key, name = "youtube", "YouTube Music"
+    batch = 50
+
+    def __init__(self):
+        self.yt = youtube_client()
+
+    def find(self, src, log=None):
+        yt = self.yt
+        artist = src["artists"][0] if src["artists"] else ""
+        query = f"{artist} {src['title']} {src.get('version', '')}".strip()
+        best, best_s = None, 0.0
+        for flt in ("songs", "videos"):
+            res = retry(yt.search, query, filter=flt, limit=5, log=log) or []
+            time.sleep(SEARCH_DELAY)
+            for cand in res[:5]:
+                if not cand.get("videoId"):
+                    continue
+                s = score(src, cand) - (0.05 if flt == "videos" else 0)
+                if s > best_s:
+                    best, best_s = cand, s
+            if best_s >= OK_SCORE:
+                break
+        if not best or best_s < CHECK_SCORE:
+            return {"status": "notfound", "score": round(best_s, 3)}
+        return {
+            "status": "ok" if best_s >= OK_SCORE else "check",
+            "score": round(best_s, 3),
+            "ref": best["videoId"],
+            "t_title": best.get("title", ""),
+            "t_artists": ", ".join(a.get("name", "") for a in (best.get("artists") or [])),
+        }
+
+    def create_playlist(self, title, description, log=None):
+        pid = retry(self.yt.create_playlist, title, description, privacy_status="PRIVATE", log=log)
+        if not isinstance(pid, str):
+            raise RuntimeError(f"Не удалось создать плейлист «{title}»: {pid}")
+        return pid
+
+    def add_items(self, pid, refs, log=None):
+        retry(self.yt.add_playlist_items, pid, refs, duplicates=True, log=log)
+
+    def like(self, refs, log=None):
+        # по одному: у YouTube Music нет пакетного лайка
+        for vid in refs:
+            retry(self.yt.rate_song, vid, "LIKE", log=log)
+            time.sleep(WRITE_DELAY)
+
+    like_batch = 1
+
+    def save_album(self, al, log=None):
+        q = f"{al['artists'][0] if al['artists'] else ''} {al['title']}".strip()
+        res = retry(self.yt.search, q, filter="albums", limit=5, log=log) or []
         time.sleep(SEARCH_DELAY)
-        for cand in res[:5]:
-            if not cand.get("videoId"):
+        best, best_s = None, 0
+        for c in res[:5]:
+            sc = score({"title": al["title"], "artists": al["artists"], "duration": 0}, c)
+            if sc > best_s:
+                best, best_s = c, sc
+        if not (best and best_s >= OK_SCORE and best.get("browseId")):
+            return None
+        apl = retry(self.yt.get_album, best["browseId"], log=log).get("audioPlaylistId")
+        if not apl:
+            return None
+        retry(self.yt.rate_playlist, apl, "LIKE", log=log)
+        return best["browseId"]
+
+    @staticmethod
+    def parse_ref(url):
+        url = url.strip()
+        if re.fullmatch(r"[\w-]{11}", url):
+            return url
+        u = urlparse(url)
+        if u.netloc.endswith("youtu.be"):
+            return u.path.strip("/")[:11] or None
+        v = parse_qs(u.query).get("v")
+        return v[0] if v else None
+
+    @staticmethod
+    def track_url(ref):
+        return f"https://music.youtube.com/watch?v={ref}"
+
+    @staticmethod
+    def playlist_url(pid):
+        return f"https://music.youtube.com/playlist?list={pid}"
+
+
+class SpotifyTarget:
+    key, name = "spotify", "Spotify"
+    batch = 100        # POST /playlists/{id}/items — до 100 URI
+    like_batch = 40    # PUT /me/library — до 40 URI
+
+    def __init__(self):
+        import spotify
+        self.sp = spotify.client()
+
+    @staticmethod
+    def _cand(item):
+        # приводим к виду, который понимает score()
+        title = re.sub(r"\s+-\s+.*$", "", item.get("name", ""))  # «Song - Remastered 2011» → «Song»
+        return {"title": title or item.get("name", ""), "artists": item.get("artists") or [],
+                "duration_seconds": (item.get("duration_ms") or 0) / 1000}
+
+    def find(self, src, log=None):
+        artist = src["artists"][0] if src["artists"] else ""
+        title = src["title"]
+        queries = [f"{artist} {title} {src.get('version', '')}".strip(),
+                   f'track:"{norm(title)}" artist:"{norm(artist)}"']
+        best, best_s = None, 0.0
+        for q in queries:
+            res = retry(self.sp.search, q, "track", log=log) or []
+            time.sleep(SPOTIFY_DELAY)
+            for item in res:
+                if not item or not item.get("uri"):
+                    continue
+                s = score(src, self._cand(item))
+                if s > best_s:
+                    best, best_s = item, s
+            if best_s >= OK_SCORE:
+                break
+        if not best or best_s < CHECK_SCORE:
+            return {"status": "notfound", "score": round(best_s, 3)}
+        return {
+            "status": "ok" if best_s >= OK_SCORE else "check",
+            "score": round(best_s, 3),
+            "ref": best["uri"],
+            "t_title": best.get("name", ""),
+            "t_artists": ", ".join(a.get("name", "") for a in (best.get("artists") or [])),
+        }
+
+    def create_playlist(self, title, description, log=None):
+        pl = retry(self.sp.req, "POST", "/me/playlists",
+                   json={"name": title, "description": description, "public": False}, log=log)
+        return pl["id"]
+
+    def add_items(self, pid, refs, log=None):
+        retry(self.sp.req, "POST", f"/playlists/{pid}/items", json={"uris": refs}, log=log)
+
+    def like(self, refs, log=None):
+        retry(self.sp.req, "PUT", "/me/library", params={"uris": ",".join(refs)}, log=log)
+        time.sleep(SPOTIFY_DELAY)
+
+    def save_album(self, al, log=None):
+        q = f"{al['artists'][0] if al['artists'] else ''} {al['title']}".strip()
+        res = retry(self.sp.search, q, "album", log=log) or []
+        time.sleep(SPOTIFY_DELAY)
+        best, best_s = None, 0
+        for c in res:
+            if not c:
                 continue
-            s = score(src, cand) - (0.05 if flt == "videos" else 0)
-            if s > best_s:
-                best, best_s = cand, s
-        if best_s >= OK_SCORE:
-            break
-    if not best or best_s < CHECK_SCORE:
-        return {"status": "notfound", "score": round(best_s, 3)}
-    return {
-        "status": "ok" if best_s >= OK_SCORE else "check",
-        "score": round(best_s, 3),
-        "videoId": best["videoId"],
-        "yt_title": best.get("title", ""),
-        "yt_artists": ", ".join(a.get("name", "") for a in (best.get("artists") or [])),
-    }
+            sc = score({"title": al["title"], "artists": al["artists"], "duration": 0},
+                       {"title": c.get("name", ""), "artists": c.get("artists") or []})
+            if sc > best_s:
+                best, best_s = c, sc
+        if not (best and best_s >= OK_SCORE):
+            return None
+        retry(self.sp.req, "PUT", "/me/library", params={"uris": best["uri"]}, log=log)
+        return best["uri"]
+
+    @staticmethod
+    def parse_ref(url):
+        url = url.strip()
+        m = re.search(r"(?:spotify:track:|open\.spotify\.com/(?:intl-\w+/)?track/)([A-Za-z0-9]{22})", url)
+        if m:
+            return "spotify:track:" + m.group(1)
+        if re.fullmatch(r"[A-Za-z0-9]{22}", url):
+            return "spotify:track:" + url
+        return None
+
+    @staticmethod
+    def track_url(ref):
+        return "https://open.spotify.com/track/" + ref.rsplit(":", 1)[-1]
+
+    @staticmethod
+    def playlist_url(pid):
+        return "https://open.spotify.com/playlist/" + pid
+
+
+SPOTIFY_DELAY = 0.15
+TARGET_CLASSES = {"youtube": YouTubeTarget, "spotify": SpotifyTarget}
+
+
+def target_class(target):
+    return TARGET_CLASSES[target]
+
+
+# совместимость со старым кодом
+def find_track(yt, src, log=None):
+    t = YouTubeTarget.__new__(YouTubeTarget)
+    t.yt = yt
+    return t.find(src, log)
+
+
+def parse_video_id(url):
+    return YouTubeTarget.parse_ref(url)
 
 
 def selected_sources(lib, selected):
     return [s for s in lib["sources"] if s["key"] in selected]
 
 
-def match_library(lib, selected, log, progress, stop):
-    yt = youtube_client()
-    matches = load(MATCH_FILE, {})
+def match_library(lib, selected, log, progress, stop, target="youtube"):
+    tgt = target_class(target)()
+    matches = load_matches(target)
     todo = {}
     for s in selected_sources(lib, selected):
         for t in s["tracks"]:
             if t["id"] not in matches:
                 todo[t["id"]] = t
-    log(f"К поиску: {len(todo)} треков (уже найдено ранее: {len(matches)})")
+    log(f"К поиску в {tgt.name}: {len(todo)} треков (уже найдено ранее: {len(matches)})")
     items = list(todo.values())
     for i, t in enumerate(items, 1):
         stop()
         label = f"{', '.join(t['artists'])} — {t['title']}"
         progress(i - 1, len(items), label)
         try:
-            matches[t["id"]] = find_track(yt, t, log)
+            matches[t["id"]] = tgt.find(t, log)
         except Exception as e:
             log(f"Пропуск «{label}»: {e}", "warn")
             continue
-        m = matches[t["id"]]
-        if m["status"] == "notfound":
+        if matches[t["id"]]["status"] == "notfound":
             log(f"Не найден: {label}", "warn")
         if i % 20 == 0:
-            save(MATCH_FILE, matches)
-    save(MATCH_FILE, matches)
+            save_matches(target, matches)
+    save_matches(target, matches)
     progress(len(items), len(items), "")
     return matches
 
 
-def parse_video_id(url):
-    url = url.strip()
-    if re.fullmatch(r"[\w-]{11}", url):
-        return url
-    u = urlparse(url)
-    if u.netloc.endswith("youtu.be"):
-        return u.path.strip("/")[:11] or None
-    v = parse_qs(u.query).get("v")
-    return v[0] if v else None
-
-
 # ---------- 3. импорт ----------
 
-def _video_ids(tracks, matches, strict):
+def _refs(tracks, matches, strict):
     allowed = {"ok", "manual"} if strict else {"ok", "check", "manual"}
     seen, out = set(), []
     for t in tracks:
         m = matches.get(t["id"])
-        if m and not m.get("excluded") and m["status"] in allowed and m["videoId"] not in seen:
-            seen.add(m["videoId"])
-            out.append(m["videoId"])
+        if m and not m.get("excluded") and m["status"] in allowed and m.get("ref") and m["ref"] not in seen:
+            seen.add(m["ref"])
+            out.append(m["ref"])
     return out
 
 
-def _fill_playlist(yt, state, key, title, ids, log, stop):
+def _fill_playlist(tgt, state, sfile, key, title, desc, ids, log, stop):
     st = state.setdefault("playlists", {}).get(key)
     if not st:
-        pid = retry(yt.create_playlist, title, "Перенесено из Яндекс Музыки",
-                    privacy_status="PRIVATE", log=log)
-        if not isinstance(pid, str):
-            raise RuntimeError(f"Не удалось создать плейлист «{title}»: {pid}")
+        pid = tgt.create_playlist(title, desc, log)
         st = state["playlists"][key] = {"id": pid, "added": 0, "title": title}
-        save(STATE_FILE, state)
+        save(sfile, state)
         time.sleep(WRITE_DELAY)
-    for part in chunks(ids[st["added"]:], 50):
+    for part in chunks(ids[st["added"]:], tgt.batch):
         stop()
-        retry(yt.add_playlist_items, st["id"], part, duplicates=True, log=log)
+        tgt.add_items(st["id"], part, log)
         st["added"] += len(part)
-        save(STATE_FILE, state)
+        save(sfile, state)
         time.sleep(WRITE_DELAY)
     log(f"Плейлист «{title}»: {st['added']} треков", "ok")
 
 
-def import_library(lib, selected, opts, log, progress, stop):
-    yt = youtube_client()
-    matches = load(MATCH_FILE, {})
-    state = load(STATE_FILE, {})
+def import_library(lib, selected, opts, log, progress, stop, source="yandex", target="youtube"):
+    tgt = target_class(target)()
+    matches = load_matches(target)
+    sfile = state_file(source, target)
+    state = load(sfile, {})
     prefix = opts.get("prefix", "")
     strict = opts.get("strict", False)
+    desc = f"Перенесено из {SOURCES.get(source, source)}"
     srcs = selected_sources(lib, selected)
-    albums = lib["albums"] if opts.get("albums") else []
+    albums = lib.get("albums", []) if opts.get("albums") else []
     total = len(srcs) + len(albums)
     step = 0
 
     for s in srcs:
         stop()
         progress(step, total, s["title"])
-        ids = _video_ids(s["tracks"], matches, strict)
+        ids = _refs(s["tracks"], matches, strict)
         if ids:
-            _fill_playlist(yt, state, s["key"] + ":" + s["title"], prefix + s["title"], ids, log, stop)
+            _fill_playlist(tgt, state, sfile, s["key"] + ":" + s["title"], prefix + s["title"], desc, ids, log, stop)
         if s["kind"] == "likes" and opts.get("like_songs") and ids:
             done = set(state.get("liked", []))
             todo = [v for v in reversed(ids) if v not in done]
-            log(f"Ставлю лайки: {len(todo)} треков")
-            for i, vid in enumerate(todo, 1):
+            log(f"Добавляю в любимые: {len(todo)} треков")
+            for i, part in enumerate(chunks(todo, tgt.like_batch), 1):
                 stop()
-                progress(step, total, f"Лайки: {i}/{len(todo)}")
-                retry(yt.rate_song, vid, "LIKE", log=log)
-                done.add(vid)
-                if i % 20 == 0:
-                    state["liked"] = list(done)
-                    save(STATE_FILE, state)
-                time.sleep(WRITE_DELAY)
-            state["liked"] = list(done)
-            save(STATE_FILE, state)
+                progress(step, total, f"Любимые: {min(i * tgt.like_batch, len(todo))}/{len(todo)}")
+                tgt.like(part, log)
+                done.update(part)
+                state["liked"] = list(done)
+                save(sfile, state)
         step += 1
 
     saved = state.setdefault("albums", {})
@@ -362,27 +721,16 @@ def import_library(lib, selected, opts, log, progress, stop):
         step += 1
         if al["id"] in saved:
             continue
-        q = f"{al['artists'][0] if al['artists'] else ''} {al['title']}".strip()
-        res = retry(yt.search, q, filter="albums", limit=5, log=log) or []
-        time.sleep(SEARCH_DELAY)
-        best, best_s = None, 0
-        for c in res[:5]:
-            sc = score({"title": al["title"], "artists": al["artists"], "duration": 0}, c)
-            if sc > best_s:
-                best, best_s = c, sc
-        apl = None
-        if best and best_s >= OK_SCORE and best.get("browseId"):
-            apl = retry(yt.get_album, best["browseId"], log=log).get("audioPlaylistId")
-        if apl:
-            retry(yt.rate_playlist, apl, "LIKE", log=log)
-            saved[al["id"]] = best["browseId"]
-            save(STATE_FILE, state)
-            log(f"Альбом сохранён: {', '.join(al['artists'])} — {al['title']}", "ok")
+        name = f"{', '.join(al['artists'])} — {al['title']}"
+        ref = tgt.save_album(al, log)
+        if ref:
+            saved[al["id"]] = ref
+            log(f"Альбом сохранён: {name}", "ok")
             time.sleep(WRITE_DELAY)
         else:
-            state.setdefault("albums_missing", {})[al["id"]] = f"{', '.join(al['artists'])} — {al['title']}"
-            save(STATE_FILE, state)
-            log(f"Альбом не найден: {', '.join(al['artists'])} — {al['title']}", "warn")
+            state.setdefault("albums_missing", {})[al["id"]] = name
+            log(f"Альбом не найден: {name}", "warn")
+        save(sfile, state)
 
     progress(total, total, "")
     return state

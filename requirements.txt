@@ -1,3 +1,4 @@
 flask>=3
+requests>=2.28
 yandex-music>=2.2
 ytmusicapi>=1.10
